@@ -149,6 +149,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dsh-mw-kv' },
             h('span', null, t('status.updated')),
             h('span', null, status?.lastFetchAt ?? t('status.never'))),
+          // The Host collects bind and read failures here; without this row a
+          // stopped bridge only says "stopped" and the reason is lost.
+          status?.lastError == null ? null : h('p', { className: 'dsh-mw-error', role: 'alert' }, status.lastError),
           loadError === null ? null : h('p', { className: 'dsh-mw-error', role: 'alert' }, `${t('error.load')}: ${loadError}`)),
         h('h3', { className: 'dsh-mw-h3' }, t('widgets.title')),
         selectError === null ? null : h('p', { className: 'dsh-mw-error', role: 'alert' }, `${t('error.select')}: ${selectError}`),

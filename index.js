@@ -51,8 +51,32 @@ export const SELECT_PATH = '/macos-widget/api/select'
 const LOOPBACK = '127.0.0.1'
 
 function sendJson(res, status, body) {
+  // Serialize before the head: a body that cannot be encoded then still leaves
+  // room for the request guard to answer 500 instead of a truncated response.
+  const text = JSON.stringify(body)
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-  res.end(JSON.stringify(body))
+  res.end(text)
+}
+
+/**
+ * Host header text without its port or IPv6 brackets.
+ * @param req - Incoming request.
+ * @returns the bare host name, or undefined when the header is absent.
+ */
+function hostName(req) {
+  const host = req.headers?.host
+  if (typeof host !== 'string' || host === '') return undefined
+  return host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0]
+}
+
+/**
+ * Whether the Host header names loopback.
+ * @param req - Incoming request.
+ * @returns whether the request is addressed to this machine.
+ */
+function loopbackHost(req) {
+  const name = hostName(req)
+  return name === '127.0.0.1' || name === 'localhost' || name === '::1'
 }
 
 /**
@@ -63,11 +87,7 @@ function sendJson(res, status, body) {
  */
 function trustedHost(req, originHost) {
   if (originHost === undefined) return true
-  const host = req.headers?.host
-  if (typeof host !== 'string' || host === '') return false
-  const name = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0]
-  if (name === '127.0.0.1' || name === 'localhost' || name === '::1') return true
-  return host === originHost
+  return loopbackHost(req) || req.headers?.host === originHost
 }
 
 /**
@@ -189,7 +209,14 @@ export function createWidgetBridge({ registry, port = DEFAULT_PORT, cacheSeconds
     return body
   }
 
-  const server = createServer(async (req, res) => {
+  const handleRequest = async (req, res) => {
+    // A browser page that rebinds its own name to 127.0.0.1 is same-origin with
+    // this server, so the Host header is the only proof the caller meant loopback.
+    if (!loopbackHost(req)) {
+      res.writeHead(403)
+      res.end()
+      return
+    }
     if (req.method !== 'GET') {
       res.writeHead(405, { allow: 'GET' })
       res.end()
@@ -222,7 +249,16 @@ export function createWidgetBridge({ registry, port = DEFAULT_PORT, cacheSeconds
       res.end()
       return
     }
-    const id = decodeURIComponent(match[1])
+    let id
+    try {
+      id = decodeURIComponent(match[1])
+    } catch {
+      // A malformed %-escape is a client error, not a reason to reject the
+      // request promise: an unhandled rejection is fatal to the Host process.
+      res.writeHead(400)
+      res.end()
+      return
+    }
     try {
       const body = await readPayload(id, url.searchParams.get('refresh') === '1')
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -236,6 +272,19 @@ export function createWidgetBridge({ registry, port = DEFAULT_PORT, cacheSeconds
       logger.warn?.(`macos-widget: widget "${id}" failed: ${lastError}`)
       sendJson(res, 502, { error: lastError })
     }
+  }
+  // A rejected handler promise is fatal to the Host process (DSH exits on an
+  // unhandled rejection), so one unserializable descriptor must not escape here.
+  const server = createServer((req, res) => {
+    void handleRequest(req, res).catch((error) => {
+      lastError = error instanceof Error ? error.message : String(error)
+      logger.warn?.(`macos-widget: bridge request failed: ${lastError}`)
+      if (res.headersSent) {
+        res.destroy()
+        return
+      }
+      sendJson(res, 500, { error: lastError })
+    })
   })
   server.on('error', (error) => {
     lastError = error instanceof Error ? error.message : String(error)
@@ -274,10 +323,8 @@ export function createWidgetBridge({ registry, port = DEFAULT_PORT, cacheSeconds
     }),
     /** Release the loopback port. */
     close: () => new Promise((resolve) => {
-      if (!server.listening) {
-        resolve()
-        return
-      }
+      // Also cancels a bind that is still in flight; the listening callback then
+      // never runs, so this must not short-circuit on `server.listening`.
       server.close(() => resolve())
     }),
   }

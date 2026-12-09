@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { request } from 'node:http'
 import { createWidgetBridge, createWidgetRegistry } from '../index.js'
 
 /** Registry with one readable widget. */
@@ -171,4 +172,66 @@ test('restored selection wins once its widget registers', async () => {
   } finally {
     await bridge.close()
   }
+})
+
+/** GET with an explicit Host header, which fetch() refuses to override. */
+function getWithHost(url, host) {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { headers: { host } }, (res) => {
+      res.resume()
+      res.on('end', () => resolve(res.statusCode))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+test('bridge rejects a non-loopback Host header', async () => {
+  const bridge = createWidgetBridge({ registry: registryWith(), port: 0, cacheSeconds: 60 })
+  await bridge.listen()
+  try {
+    const base = bridge.status().endpoint
+    assert.equal(await getWithHost(`${base}/widgets`, 'rebind.example'), 403)
+    assert.equal(await getWithHost(`${base}/widget`, 'rebind.example:47823'), 403)
+    assert.equal(await getWithHost(`${base}/widgets`, '127.0.0.1:47823'), 200)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('a malformed escape answers 400 and leaves the bridge serving', async () => {
+  const bridge = createWidgetBridge({ registry: registryWith(), port: 0, cacheSeconds: 60 })
+  await bridge.listen()
+  try {
+    const base = bridge.status().endpoint
+    assert.equal((await fetch(`${base}/widgets/%E0%A4%A`)).status, 400)
+    assert.equal((await fetch(`${base}/widgets`)).status, 200)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('an unserializable descriptor answers 500 and leaves the bridge serving', async () => {
+  const registry = createWidgetRegistry()
+  const circular = {}
+  circular.self = circular
+  registry.register({ id: 'bad', title: circular, read: async () => ({ ok: 1 }) })
+  const bridge = createWidgetBridge({ registry, port: 0, cacheSeconds: 60 })
+  await bridge.listen()
+  try {
+    const base = bridge.status().endpoint
+    assert.equal((await fetch(`${base}/widgets`)).status, 500)
+    assert.match(bridge.status().lastError, /circular/i)
+    assert.equal((await fetch(`${base}/widget`)).status, 200)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('closing while the bind is pending leaves no listener behind', async () => {
+  const bridge = createWidgetBridge({ registry: registryWith(), port: 0, cacheSeconds: 60 })
+  void bridge.listen().catch(() => {})
+  await bridge.close()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(bridge.status().listening, false)
 })
