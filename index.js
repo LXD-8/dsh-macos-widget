@@ -80,28 +80,19 @@ function loopbackHost(req) {
 }
 
 /**
- * Reject requests whose Host is neither loopback nor the DSH web origin.
- * @param req - Incoming request.
- * @param originHost - Host of the DSH web server, or undefined in tests.
- * @returns whether the request may proceed.
- */
-function trustedHost(req, originHost) {
-  if (originHost === undefined) return true
-  return loopbackHost(req) || req.headers?.host === originHost
-}
-
-/**
  * Status route: GET returns the bridge state.
+ *
+ * Host, Origin, and cross-site policy belong to the WebServer that mounts this
+ * handler: its trust fence refuses an untrusted Host before a handler runs, and
+ * the default `auth: 'required'` admits only a live Peer. Repeating the check
+ * with a narrower rule rejected the deployment's own `trustedHosts` authorities
+ * (Remote Access, a reverse proxy) that the WebServer had already accepted.
+ *
  * @param bridge - Widget bridge whose state is reported.
  * @returns the request handler.
  */
-export function createStatusHandler(bridge, options = {}) {
+export function createStatusHandler(bridge) {
   return async (req, res) => {
-    if (!trustedHost(req, options.originHost)) {
-      res.writeHead(403)
-      res.end()
-      return
-    }
     if (req.method !== 'GET') {
       res.writeHead(405, { allow: 'GET' })
       res.end()
@@ -113,16 +104,15 @@ export function createStatusHandler(bridge, options = {}) {
 
 /**
  * Selection route: POST `{ "id": "<registered widget>" }` switches the shown widget.
+ *
+ * Like the status route, this handler trusts the WebServer's Host/Origin fence
+ * and `auth: 'required'`; it only validates the method and the body.
+ *
  * @param bridge - Widget bridge whose selection is changed.
  * @returns the request handler.
  */
-export function createSelectHandler(bridge, options = {}) {
+export function createSelectHandler(bridge) {
   return async (req, res) => {
-    if (!trustedHost(req, options.originHost)) {
-      res.writeHead(403)
-      res.end()
-      return
-    }
     if (req.method !== 'POST') {
       res.writeHead(405, { allow: 'POST' })
       res.end()
@@ -377,7 +367,6 @@ export function apply(ctx, config) {
     })
     return () => { void bridge.close() }
   }, 'macos-widget: loopback server')
-  const originHost = new URL(ctx.webServer.getOrigin()).host
   const selection = {
     status: bridge.status,
     select: (id) => {
@@ -391,11 +380,11 @@ export function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: STATUS_PATH,
-    handler: createStatusHandler(bridge, { originHost }),
+    handler: createStatusHandler(bridge),
   }), 'macos-widget: status route')
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: SELECT_PATH,
-    handler: createSelectHandler(selection, { originHost }),
+    handler: createSelectHandler(selection),
   }), 'macos-widget: select route')
 }
