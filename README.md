@@ -60,8 +60,9 @@ ctx.inject(['macosWidgets'], (scope) => {
 | `background` | Optional `#RRGGBB` card background. |
 | `showUpdated` | Whether the header shows the update time. |
 
-Each section and row can override `accent`; row `detail` is free text. The
-native side never hardcodes a provider.
+Each section can override `accent`; row `detail` is free text (a row has no
+`accent` field in the native payload model). The native side never hardcodes a
+provider.
 
 ## Selecting the widget
 
