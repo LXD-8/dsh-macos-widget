@@ -72,6 +72,8 @@ surface picks it up on WidgetKit's next timeline refresh (15 minutes).
 
 ## Install
 
+Requires DSH `^0.4.0-alpha.1`.
+
 1. Link the plugin into a profile and add `dsh-macos-widget` to
    `dsh.profile.bundles`.
 2. Build the WidgetKit companion (Xcode + `xcodegen` required):

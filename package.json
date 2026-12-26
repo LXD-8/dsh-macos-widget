@@ -1,6 +1,6 @@
 {
   "name": "dsh-macos-widget",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "description": "macOS desktop widgets for DSH: a loopback bridge plus a WidgetKit companion, surfaced as a Settings section.",
@@ -35,7 +35,7 @@
     "build:widget": "bash macos/build.sh"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.1"
+    "dsh": "^0.4.0-alpha.1"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"
